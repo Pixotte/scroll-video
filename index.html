@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>scroll-video : un film piloté par le défilement (démo)</title>
+<meta name="description" content="Démo du module scroll-video : un film parcouru au défilement dans une simple balise vidéo, sans WebGL. Le film : une montre inventée, rendue en 3D.">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#E5E3DD">
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --fond: #E5E3DD;          /* le fond uni du film, tel que le navigateur le rend */
+    --papier: #EFEDE8;
+    --encre: #1B2A41;
+    --gris: #4E5866;
+    --acier: #2F4A73;
+    --titre: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+    --chiffres: ui-monospace, "Cascadia Mono", "SF Mono", Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--fond); -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; color: var(--encre);
+    font: 400 clamp(16px, 0.9rem + 0.4vw, 20px)/1.55 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  h1, h2 { font-family: var(--titre); font-weight: 600; text-wrap: balance; }
+  a { color: var(--acier); text-underline-offset: .15em; }
+  a:hover { color: var(--encre); }
+  a:focus-visible { outline: 3px solid var(--acier); outline-offset: 3px; border-radius: 2px; }
+  code { font-family: var(--chiffres); font-size: 1em; }
+
+  /* L'entrée */
+  .intro {
+    min-height: 100vh; min-height: 100svh; padding: 10vh 6vw;
+    display: flex; flex-direction: column; justify-content: center;
+  }
+  .intro > * { max-width: 34em; margin: 0 0 1em; }
+  .etiquette { font-family: var(--chiffres); letter-spacing: .04em; color: var(--gris); }
+  .intro h1 { max-width: 13em; margin: 0 0 .5em; font-size: clamp(2.1rem, min(6vw, 9vh), 5.5rem); line-height: 1.08; }
+  .detail { color: var(--gris); }
+  .fixe-mouvement, .fixe-video { display: none; font-weight: 600; }
+  [data-fixe="mouvement"] .fixe-mouvement, [data-fixe="video"] .fixe-video { display: block; }
+  .invite { margin-top: 1.5em; font-weight: 600; }
+
+  /* La scène : collée en haut de l'écran pendant toute la section ; le film y prend toute la hauteur. Son fond uni
+     est celui de la page, ses bords se fondent dedans (masque) quand il est décalé ou plus étroit que l'écran. */
+  .histoire { position: relative; }
+  .scene {
+    --decalage: 0px;
+    position: sticky; top: 0; height: 100vh; height: 100svh; overflow: hidden; background: var(--fond);
+  }
+  .scene img, .scene video {
+    display: block; position: absolute; top: 0; left: 50%; height: 100%; width: auto; max-width: none;
+    transform: translateX(calc(-50% + var(--decalage))); pointer-events: none;
+    -webkit-mask-image: linear-gradient(to right, transparent 0, #000 6%, #000 94%, transparent 100%);
+    mask-image: linear-gradient(to right, transparent 0, #000 6%, #000 94%, transparent 100%);
+  }
+  .scene video { opacity: 0; }
+  .film-pret .scene video { opacity: 1; }
+  .compteur {
+    position: absolute; top: 1rem; right: 1rem; margin: 0; padding: .3em .8em;
+    font: 500 1em/1.3 var(--chiffres); font-variant-numeric: tabular-nums;
+    background: rgb(239 237 232 / .92); border: 1px solid rgb(27 42 65 / .18); border-radius: 999px;
+  }
+
+  /* Les textes passent par-dessus la scène, dans le défilement normal de la page (le clavier marche comme partout).
+     Écran étroit : chaque texte reste en bas de l'écran le temps de son étape, puis s'efface en remontant (script),
+     pour ne pas traverser le sujet du film. */
+  .etapes { position: relative; margin-top: -100vh; margin-top: -100svh; }
+  .etape { min-height: 100vh; display: flex; align-items: flex-end; justify-content: center; padding: 0 5vw 1.5rem; }
+  .carte {
+    position: sticky; bottom: 1.5rem;
+    width: 100%; max-width: 30em; padding: 1.1em 1.35em 1.25em;
+    background: rgb(239 237 232 / .94); border: 1px solid rgb(27 42 65 / .16); border-radius: 4px;
+    transition: opacity .3s ease;
+  }
+  .carte.partie { opacity: 0; }
+  .carte h2 { margin: 0 0 .4em; font-size: 1.4em; line-height: 1.2; }
+  .carte p { margin: 0; }
+  @media (prefers-reduced-motion: reduce) { .carte { transition: none; } }
+
+  /* Écran large : le film glisse à droite, les textes passent à gauche. */
+  @media (min-aspect-ratio: 5/4) and (min-width: 900px) {
+    .scene { --decalage: 15vw; }
+    .etape { align-items: center; justify-content: flex-start; padding: 0 0 0 5vw; }
+    .carte { position: static; max-width: min(24em, 34vw); }
+    .compteur { top: auto; bottom: 1.25rem; right: 1.5rem; }
+  }
+
+  .pied { position: relative; background: var(--papier); border-top: 1px solid rgb(27 42 65 / .2); padding: 3.5em 6vw 4em; }
+  .pied p { max-width: 38em; margin: 0 0 1em; }
+  .pied p:last-child { margin-bottom: 0; }
+</style>
+<script>
+  // Avant le premier affichage : le film suit le défilement si le navigateur lit le H.264 et si le visiteur n'a pas
+  // demandé moins d'animations. Sinon la page garde une image fixe du film et dit pourquoi.
+  (function () {
+    var h = document.documentElement;
+    try {
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) { h.dataset.fixe = 'mouvement'; return; }
+      if (!document.createElement('video').canPlayType('video/mp4; codecs="avc1.640028"')) { h.dataset.fixe = 'video'; return; }
+      h.classList.add('anime');
+    } catch (e) { h.dataset.fixe = 'video'; }
+  })();
+</script>
+</head>
+<body>
+<main>
+  <header class="intro">
+    <p class="etiquette">scroll-video · démonstration</p>
+    <h1>Un film qui avance et recule avec le défilement</h1>
+    <p>Faites défiler : le boîtier s'efface et le mouvement se retourne. Remontez : tout revient, sans à-coup. Le film est lu par une simple balise <code>&lt;video&gt;</code>, sans WebGL ni canvas.</p>
+    <p class="detail">Film de démonstration : une montre inventée, rendue en 3D. 156 images, 5,2 secondes, 1,3 Mo (1 Mo en portrait, sur téléphone).</p>
+    <p class="fixe-mouvement">Votre appareil demande moins d'animations : la page montre une image fixe du film.</p>
+    <p class="fixe-video">Ce navigateur ne lit pas ce film : la page montre une image fixe.</p>
+    <p><a href="https://github.com/Pixotte/scroll-video">Le code et son mode d'emploi sur GitHub</a></p>
+    <p class="invite">Faites défiler <span aria-hidden="true">↓</span></p>
+  </header>
+
+  <section class="histoire" aria-label="Le film et ce qu'il montre">
+    <div class="scene">
+      <picture>
+        <source media="(max-aspect-ratio: 4/5)" srcset="film/ouverture-p.webp" width="720" height="1280">
+        <img src="film/ouverture.webp" width="1600" height="900" alt="Une montre rendue en 3D, vue de face, sur un fond gris clair.">
+      </picture>
+      <p class="compteur" aria-hidden="true">image <span>1</span> / 156</p>
+    </div>
+    <div class="etapes">
+      <div class="etape">
+        <div class="carte">
+          <h2>En avançant, le film se joue</h2>
+          <p>Le module ne fait pas sauter la vidéo d'image en image : il la lance, plus vite quand elle est en retard sur la page, et l'arrête quand elle a rattrapé le défilement. Un décodeur qui avance dans l'ordre reste fluide.</p>
+        </div>
+      </div>
+      <div class="etape">
+        <div class="carte">
+          <h2>En reculant, il saute</h2>
+          <p>Pour revenir en arrière, il va droit à l'image voulue. Le film est encodé avec une image clé toutes les 3 images : chaque saut décode au plus trois images, le retour reste net.</p>
+        </div>
+      </div>
+      <div class="etape">
+        <div class="carte">
+          <h2>Tout le fichier en mémoire</h2>
+          <p>Le film est téléchargé une fois, puis lu depuis la mémoire du navigateur. Un saut ne dépend plus du réseau, ni d'un serveur qui servirait mal les morceaux de fichier.</p>
+        </div>
+      </div>
+      <div class="etape">
+        <div class="carte">
+          <h2>L'image vraiment affichée</h2>
+          <p><code>requestVideoFrameCallback</code> dit quelle image est à l'écran : c'est le compteur «&nbsp;image&nbsp;…&nbsp;/&nbsp;156&nbsp;». On cale un texte ou une étiquette sur elle, pas sur l'horloge de la vidéo.</p>
+        </div>
+      </div>
+      <div class="etape" aria-hidden="true"></div>
+    </div>
+  </section>
+
+  <footer class="pied">
+    <p>Le code (TypeScript et JavaScript, sans dépendance), la recette d'encodage ffmpeg et les limites connues : <a href="https://github.com/Pixotte/scroll-video">github.com/Pixotte/scroll-video</a>. Licence MIT.</p>
+    <p>Écrit par <a href="https://pixotte.fr">Pixotte</a> : sites internet, 3D, applications, accessibilité, SEO et GEO.</p>
+  </footer>
+</main>
+
+<script type="module">
+  import { FilmVideo } from './film_video.js';
+
+  const html = document.documentElement;
+  const histoire = document.querySelector('.histoire');
+  const scene = histoire.querySelector('.scene');
+  const compteur = scene.querySelector('.compteur span');
+  const PORTRAIT = matchMedia('(max-aspect-ratio: 4/5)');   // la même règle que l'image fixe (<source>)
+  const FIN = 0.85;   // part de la section où le film atteint sa dernière image ; ensuite elle reste à l'écran
+
+  // Écran étroit : un texte qui quitte le bas de l'écran (son étape finie) s'efface au lieu de traverser le film.
+  const LARGE = matchMedia('(min-aspect-ratio: 5/4) and (min-width: 900px)');
+  const cartes = [...document.querySelectorAll('.carte')];
+  let tri = 0;
+  const trier = () => {
+    tri = 0;
+    for (const c of cartes) {
+      const r = c.getBoundingClientRect();
+      c.classList.toggle('partie', !LARGE.matches && r.bottom < innerHeight - 64);
+    }
+  };
+  addEventListener('scroll', () => { tri ||= requestAnimationFrame(trier); }, { passive: true });
+  addEventListener('resize', trier);
+  trier();
+
+  if (html.classList.contains('anime')) {
+    const film = new FilmVideo(30);
+    scene.querySelector('picture').after(film.video);
+    let portrait = PORTRAIT.matches;
+
+    const charger = () => film.charger(portrait ? 'film/ouverture-p.mp4' : 'film/ouverture.mp4').then((ok) => {
+      if (ok) { html.classList.add('film-pret'); return; }
+      html.classList.remove('anime');            // film illisible : l'image fixe reste
+      html.dataset.fixe = 'video';
+    });
+
+    PORTRAIT.addEventListener('change', () => {  // le téléphone a tourné : le film de l'autre format
+      portrait = PORTRAIT.matches;
+      html.classList.remove('film-pret');
+      film.oublier();
+      void charger();
+    });
+
+    const image = () => {
+      if (film.pret) {
+        // la part défilée de la section (0 quand elle arrive en haut de l'écran, 1 quand elle le quitte)
+        const r = histoire.getBoundingClientRect();
+        const defile = Math.min(1, Math.max(0, -r.top / Math.max(1, r.height - innerHeight)));
+        film.aller(Math.min(1, defile / FIN));   // à chaque image : le module décide de jouer ou de sauter
+        const n = String(film.vue + 1);
+        if (compteur.textContent !== n) compteur.textContent = n;
+      }
+      requestAnimationFrame(image);
+    };
+    void charger();
+    requestAnimationFrame(image);
+  }
+</script>
+</body>
+</html>
